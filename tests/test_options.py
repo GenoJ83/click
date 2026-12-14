@@ -1298,6 +1298,74 @@ def test_missing_envvar_sequence(runner, envvar, expected):
     assert f"Error: Missing option {expected}." in result.output
 
 
+@pytest.mark.parametrize("envvar", [None, [], ""])
+def test_error_hint_show_envvar_auto_prefix(runner, envvar):
+    """``show_envvar=True`` includes the derived auto env var in missing and
+    bad-parameter error messages when ``auto_envvar_prefix`` is set.
+    """
+
+    @click.command(context_settings={"auto_envvar_prefix": "MYAPP"})
+    @click.option("--port", type=int, envvar=envvar, required=True, show_envvar=True)
+    def cli(port):
+        click.echo(port)
+
+    missing = runner.invoke(cli)
+    assert missing.exit_code == 2
+    assert "Error: Missing option '--port' (env var: 'MYAPP_PORT')." in missing.output
+
+    invalid = runner.invoke(cli, ["--port", "abc"])
+    assert invalid.exit_code == 2
+    assert "Invalid value for '--port' (env var: 'MYAPP_PORT'):" in invalid.output
+
+
+def test_error_hint_show_envvar_auto_prefix_subcommand(runner):
+    @click.group()
+    def cli():
+        pass
+
+    @cli.command()
+    @click.option("--baz", required=True, show_envvar=True)
+    def foo_bar(baz):
+        pass
+
+    result = runner.invoke(cli, ["foo-bar"], auto_envvar_prefix="TEST")
+    assert result.exit_code == 2
+    assert (
+        "Error: Missing option '--baz' (env var: 'TEST_FOO_BAR_BAZ')."
+        in result.output
+    )
+
+
+def test_error_hint_show_envvar_auto_prefix_edge_cases(runner):
+    # allow_from_autoenv=False must not include an auto-derived env var.
+    opt_no_auto = click.Option(
+        ["--port"], required=True, show_envvar=True, allow_from_autoenv=False
+    )
+    res_no_auto = runner.invoke(
+        click.Command("cli", params=[opt_no_auto]), auto_envvar_prefix="MYAPP"
+    )
+    assert res_no_auto.exit_code == 2
+    assert "Error: Missing option '--port'." in res_no_auto.output
+
+    # Explicit envvar takes precedence over auto_envvar_prefix, matching help.
+    opt_explicit = click.Option(
+        ["--port"], envvar="CUSTOM_PORT", required=True, show_envvar=True
+    )
+    res_explicit = runner.invoke(
+        click.Command("cli", params=[opt_explicit]), auto_envvar_prefix="MYAPP"
+    )
+    assert res_explicit.exit_code == 2
+    assert (
+        "Error: Missing option '--port' (env var: 'CUSTOM_PORT')."
+        in res_explicit.output
+    )
+
+    # Calling get_error_hint(None) remains safe without a Context.
+    opt_auto = click.Option(["--port"], required=True, show_envvar=True)
+    assert opt_auto.get_error_hint(None) == "'--port'"
+    assert opt_explicit.get_error_hint(None) == "'--port' (env var: 'CUSTOM_PORT')"
+
+
 def test_case_insensitive_choice(runner):
     @click.command()
     @click.option("--foo", type=click.Choice(["Orange", "Apple"], case_sensitive=False))
